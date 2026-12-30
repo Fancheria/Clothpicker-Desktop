@@ -72,7 +72,19 @@ def ai(prompt, image=None):
     return json.loads(answer[answer.index('{'):answer.rindex('}')+1])
 
 
+SHOP = json.loads((ROOT/'shop.json').read_text(encoding='utf8'))
+
+
 def action(path, data, db):
+    if path == '/shop':
+        items = [list(row) for row in db.execute('SELECT name,category,notes FROM items ORDER BY rowid DESC LIMIT 100')]
+        if not items and not data['image']:
+            raise ValueError('Добавьте фото или вещи в гардероб.')
+        prompt = SHOP['prompt'].replace('REGION_LANGUAGE', 'Russian' if data['region']=='RU' else 'English')
+        prompt = prompt.replace('UI_LANGUAGE','Russian' if data['ru'] else 'English')
+        result = ai(prompt + json.dumps(dict(preference=data['query'],wardrobe=items),ensure_ascii=False),data['image'])
+        return str(result['query']), str(result['reason'])
+
     key = data.get('id')
     if path == '/login':
         auth.login()

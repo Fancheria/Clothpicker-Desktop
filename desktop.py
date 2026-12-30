@@ -1,4 +1,7 @@
 import themes, icons
+from urllib.parse import quote
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import QColorDialog
 from PySide6.QtCore import QSize
 import sys
@@ -103,6 +106,11 @@ class Window(QWidget):
             if len(pair)==2 and all(QColor.isValidColor(v) for v in pair):
                 self.bg,self.accent=pair
         self.apply_colors()
+        self.market_file=db.HOME_DIR/'region.txt'
+        self.region='US' if self.market_file.exists() and self.market_file.read_text()=='US' else 'RU'
+        self.shop_query=''
+        self.shop_reason=''
+        self.shop_photo=None
         self.page='wardrobe'
         self.search=''
         self.category=''
@@ -201,7 +209,7 @@ class Window(QWidget):
         top.addStretch()
         tabs={'wardrobe':t('Wardrobe','Гардероб'),'looks':t('Looks','Образы'),
               'edit':t('Item','Вещь') if self.draft.get('id') else t('Add item','Добавить'),
-              'style':t('Stylist','Стилист'),'account':'ChatGPT'}
+              'style':t('Stylist','Стилист'),'shop':t('Shop','Покупки'),'account':'ChatGPT'}
         if self.page=='detail':
             tabs['looks']=t('Looks','Образы')
         for key,title in list(tabs.items()):
@@ -244,6 +252,8 @@ class Window(QWidget):
             self.theme()
         elif self.page=='edit':
             self.editor()
+        elif self.page=='shop':
+            self.shopping()
         elif self.page=='style':
             self.stylist()
         else:
@@ -478,6 +488,77 @@ class Window(QWidget):
         button(bar,self.t('Delete','Удалить'),lambda:self.run(route,item,lambda result:self.saved() if route=='delete' else self.go('looks')),'red')
         button(bar,self.t('Cancel','Отмена'),self.draw)
 
+    def shopping(self):
+        t=self.t
+        def switch_region(region):
+            self.market_file.write_text(region)
+            self.region=region
+            self.shop_reason=''
+            self.draw()
+        for country,title in [('RU',t('Russia','Россия')),('US',t('United States','США'))]:
+            button(self.header,title,lambda c=country:switch_region(c),'selected' if self.region==country else '')
+        area=row(self.main)
+        preview=button(area,t('＋  Choose photo','＋  Выбрать фото'),self.shop_pick,'photo')
+        preview.setFixedSize(280,290)
+        if self.shop_photo:
+            preview.setIcon(QIcon(thumbnail(self.shop_photo,270,280)))
+            preview.setIconSize(QSize(270,280))
+            preview.setText('')
+            preview.setToolTip(t('Click to remove','Нажмите, чтобы убрать'))
+        form=QVBoxLayout()
+        area.addSpacing(12)
+        area.addLayout(form,1)
+        query=QLineEdit(self.shop_query)
+        query.setPlaceholderText(t('Describe the item or point it out, e.g. jacket on the left','Опишите вещь или укажите, например, «куртка слева»'))
+        form.addWidget(query)
+        tools=row(form)
+        button(tools,t('Identify with ChatGPT','Распознать с ChatGPT') if self.shop_photo else t('What should I buy?','Что докупить?'),self.shop_ai,'red')
+        tools.addStretch()
+        label(form,t('AI sends your query, selected photo and wardrobe descriptions to OpenAI.','Для подбора в OpenAI отправляются запрос, выбранное фото и описания вещей.'))
+        reason=label(form,self.shop_reason)
+        reason.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        label(form,t('SEARCH STORES','ИСКАТЬ В МАГАЗИНАХ'),'meta')
+        links=[]
+        for i,(name,url) in enumerate(db.SHOP['markets'][self.region].items()):
+            if i%4==0:
+                bar=row(form)
+            b=button(bar,'Poizon · Яндекс' if name=='Poizon' else name,lambda u=url:QDesktopServices.openUrl(QUrl(u+quote(self.shop_query.strip(),safe=''))))
+            b.setEnabled(bool(self.shop_query.strip()))
+            links.append(b)
+        def changed(value):
+            self.shop_query=value
+            self.shop_reason=''
+            reason.clear()
+            for link in links:
+                link.setEnabled(bool(value.strip()))
+        query.textChanged.connect(changed)
+        label(form,t('Check current prices, sizes and shipping on the store website.','Цены, размеры и доставку проверьте на сайте магазина.'))
+        self.main.addStretch()
+
+    def shop_pick(self):
+        if self.shop_photo:
+            self.shop_photo=None
+        else:
+            path,_=QFileDialog.getOpenFileName(self,'Photo','','Photos (*.png *.jpg *.jpeg *.webp)')
+            if not path:
+                return
+            try:
+                self.shop_photo=db.photo('data:image/jpeg;base64,'+base64.b64encode(Path(path).read_bytes()).decode())
+            except Exception:
+                self.message.setText(self.t('Cannot open photo','Не удалось открыть фото'))
+                return
+        self.shop_reason=''
+        self.draw()
+
+    def shop_ai(self):
+        if not self.connected:
+            return self.go('account')
+        def show(result):
+            self.shop_query,self.shop_reason=result
+            self.draw()
+        image='data:image/jpeg;base64,'+base64.b64encode(self.shop_photo).decode() if self.shop_photo else None
+        self.run('shop',dict(image=image,query=self.shop_query,region=self.region,ru=self.ru),show)
+
     def stylist(self):
         t=self.t
         label(self.main,t('What are you dressing for?','Куда собираетесь?'))
@@ -618,7 +699,7 @@ if __name__=='__main__':
     if '--test' in sys.argv:
         for ru in (False,True):
             window.language(ru)
-            for page in ('theme','wardrobe','looks','edit','style','account'):
+            for page in ('shop','theme','wardrobe','looks','edit','style','account'):
                 window.go(page)
                 app.processEvents()
         window.language(False)

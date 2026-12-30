@@ -20,7 +20,7 @@ jobs:
       - shell: pwsh
         run: |
           "$env:GITHUB_REPOSITORY $env:GITHUB_RUN_NUMBER" | Set-Content version.txt -Encoding ascii
-          python -m PyInstaller --onefile --windowed --name Clothpicker --add-data "web;web" --add-data "public.key;." --add-data "version.txt;." --add-data "oswald-OFL.txt;." --add-data "golostext-OFL.txt;." desktop.py
+          python -m PyInstaller --onefile --windowed --name Clothpicker --add-data "web;web" --add-data "shop.json;." --add-data "public.key;." --add-data "version.txt;." --add-data "oswald-OFL.txt;." --add-data "golostext-OFL.txt;." desktop.py
           if ($LASTEXITCODE) { exit 1 }
           $env:QT_QPA_PLATFORM='offscreen'
           $env:LOCALAPPDATA=$env:RUNNER_TEMP
