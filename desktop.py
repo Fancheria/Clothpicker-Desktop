@@ -123,7 +123,8 @@ class Window(QWidget):
         self.stop_pair=None
         self.paired.connect(self.pair_done)
         self.done.connect(self.completed)
-        self.connected=auth.connected()
+        self.account_name=auth.account_name()
+        self.connected=bool(self.account_name)
         self.timer=QTimer(self)
         self.timer.timeout.connect(self.check_login)
         self.timer.start(1500)
@@ -138,9 +139,10 @@ class Window(QWidget):
     def check_login(self):
         if self.busy:
             return
-        state=auth.connected()
-        if state!=self.connected:
-            self.connected=state
+        name=auth.account_name()
+        if name!=self.account_name:
+            self.account_name=name
+            self.connected=bool(name)
             self.draw()
 
     def language(self,ru):
@@ -642,7 +644,7 @@ class Window(QWidget):
 
     def account(self):
         t=self.t
-        label(self.main,t('Connected','Аккаунт подключён') if self.connected else t('Sign in to identify clothing and build looks.','Войдите для распознавания одежды и подбора образов.'),'brand')
+        label(self.main,self.account_name if self.connected else t('Sign in to identify clothing and build looks.','Войдите для распознавания одежды и подбора образов.'),'brand')
         label(self.main,t('Identification sends the selected photo to OpenAI. Styling sends wardrobe descriptions.','Для распознавания в OpenAI отправляется выбранное фото, для подбора — описания вещей.'))
         if self.connected:
             label(self.main,t('ANDROID  /  SYNC','ANDROID  /  СИНХРОНИЗАЦИЯ'),'meta')

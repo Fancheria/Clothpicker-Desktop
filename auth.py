@@ -191,46 +191,76 @@ def logout():
             pass
 
 
+def account_name():
+    with lock:
+        session = read()
+    if not session:
+        return ''
+    try:
+        claims = json.loads(decode(session['id_token'].split('.')[1]))
+        if claims.get('sub') == session['subject'] and claims.get('email'):
+            return str(claims['email'])
+    except (KeyError, ValueError, IndexError, AttributeError):
+        pass
+    return 'ChatGPT · …' + str(session.get('subject', ''))[-6:]
+
+
+def renew(session):
+    if not session.get('refresh_token'):
+        raise ValueError("Войдите через ChatGPT повторно.")
+    return exchange(dict(grant_type="refresh_token", client_id=session["client_id"],
+                         refresh_token=session["refresh_token"]), old=session)
+
+
 def ask(prompt, image=None):
     try:
         with lock:
             session = read()
             if not session:
                 raise ValueError("Войдите через ChatGPT.")
-            if session["expires"] < time.time() + 60:
-                if not session.get("refresh_token"):
-                    raise ValueError("Войдите через ChatGPT повторно.")
-                session = exchange(dict(grant_type="refresh_token", client_id=session["client_id"],
-                                        refresh_token=session["refresh_token"]), old=session)
-            token = session["access_token"]
-        with request(API + "/models", token=token) as result:
-            catalog = json.load(result)
-        models = [m["slug"] for m in catalog.get("models", []) if m.get("visibility") == "list"
-                  and "image" in (m.get("input_modalities") or ["image"])]
-        if not models:
-            models = [m["id"] for m in catalog.get("data", []) if m["id"].startswith(("gpt-4o", "gpt-4.1", "gpt-5"))]
-        if not models:
-            raise ValueError("Нет доступных моделей ChatGPT с поддержкой фото.")
-        content = [{"type": "input_text", "text": prompt}]
-        if image:
-            content.append({"type": "input_image", "image_url": image})
-        payload = dict(model=models[0], stream=True, store=False,
-                       instructions="Отвечай строго в формате JSON.",
-                       input=[dict(role="user", content=content)])
-        with request(API + "/responses", token=token, payload=payload) as result:
-            for line in result:
-                if not line.startswith(b"data:") or line.strip() == b"data: [DONE]":
-                    continue
-                event = json.loads(line[5:])
-                if event.get("type") == "response.completed":
-                    return "".join(c["text"] for item in event["response"]["output"]
-                                   for c in item.get("content", []) if c["type"] == "output_text")
-        raise ValueError("ChatGPT прервал ответ. Повторите запрос.")
-    except urllib.error.HTTPError as error:
-        if error.code == 401:
+            refreshed = session["expires"] < time.time() + 60
+            if refreshed:
+                session = renew(session)
+        try:
+            return send_request(prompt, image, session["access_token"])
+        except urllib.error.HTTPError as error:
+            if error.code != 401 or refreshed:
+                raise
             with lock:
-                if read() == session:
-                    SESSION.unlink(missing_ok=True)
+                current = read()
+                if not current or current.get('subject') != session.get('subject') or current['client_id'] != session['client_id']:
+                    raise ValueError("Аккаунт изменился. Повторите запрос.")
+                if current['access_token'] == session['access_token']:
+                    current = renew(current)
+            return send_request(prompt, image, current["access_token"])
+    except urllib.error.HTTPError as error:
         message = {401: "Войдите через ChatGPT повторно.", 403: "Проверьте доступ к плану ChatGPT.",
                    429: "Достигнут лимит ChatGPT. Попробуйте позже."}
         raise ValueError(message.get(error.code, f"Ошибка OpenAI HTTP {error.code}")) from None
+
+
+
+def send_request(prompt, image, token):
+    with request(API + "/models", token=token) as result:
+        catalog = json.load(result)
+    models = [m["slug"] for m in catalog.get("models", []) if m.get("visibility") == "list"
+              and "image" in (m.get("input_modalities") or ["image"])]
+    if not models:
+        models = [m["id"] for m in catalog.get("data", []) if m["id"].startswith(("gpt-4o", "gpt-4.1", "gpt-5"))]
+    if not models:
+        raise ValueError("Нет доступных моделей ChatGPT с поддержкой фото.")
+    content = [{"type": "input_text", "text": prompt}]
+    if image:
+        content.append({"type": "input_image", "image_url": image})
+    payload = dict(model=models[0], stream=True, store=False,
+                   instructions="Отвечай строго в формате JSON.",
+                   input=[dict(role="user", content=content)])
+    with request(API + "/responses", token=token, payload=payload) as result:
+        for line in result:
+            if not line.startswith(b"data:") or line.strip() == b"data: [DONE]":
+                continue
+            event = json.loads(line[5:])
+            if event.get("type") == "response.completed":
+                return "".join(c["text"] for item in event["response"]["output"]
+                               for c in item.get("content", []) if c["type"] == "output_text")
+    raise ValueError("ChatGPT прервал ответ. Повторите запрос.")
