@@ -49,7 +49,11 @@ def check():
         Wait-Process -Id $env:CP_PID -ErrorAction SilentlyContinue
         for ($i=0; $i -lt 30; $i++) {
             try {
-                if ((Get-FileHash -LiteralPath $env:CP_NEXT).Hash -ne $env:CP_HASH) { break }
+                $sha=[Security.Cryptography.SHA256]::Create()
+                $stream=[IO.File]::OpenRead($env:CP_NEXT)
+                try { $digest=[BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') }
+                finally { $stream.Dispose(); $sha.Dispose() }
+                if ($digest -ne $env:CP_HASH) { break }
                 $backup=$env:CP_NEXT+'.old'
                 [IO.File]::Replace($env:CP_NEXT,$env:CP_TARGET,$backup)
                 Remove-Item -LiteralPath $backup -ErrorAction SilentlyContinue
