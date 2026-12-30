@@ -1,0 +1,9 @@
+__pycache__/
+*.key
+!public.key
+*.db
+*.exe
+build/
+dist/
+version.txt
+*.spec
