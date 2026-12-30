@@ -88,6 +88,7 @@ def thumbnail(raw,width,height):
 
 class Window(QWidget):
     done=Signal(object,object,object)
+    paired=Signal(int,str)
 
     def __init__(self):
         super().__init__()
@@ -110,6 +111,9 @@ class Window(QWidget):
         self.busy=False
         self.layout_root=QVBoxLayout(self)
         self.layout_root.setContentsMargins(34,20,34,16)
+        self.pair_id=0
+        self.stop_pair=None
+        self.paired.connect(self.pair_done)
         self.done.connect(self.completed)
         self.connected=auth.connected()
         self.timer=QTimer(self)
@@ -142,7 +146,45 @@ class Window(QWidget):
         self.category=''
         self.draw()
 
+    def cancel_pair(self):
+        self.pair_id+=1
+        if self.stop_pair:
+            self.stop_pair()
+            self.stop_pair=None
+
+    def closeEvent(self,event):
+        self.cancel_pair()
+        super().closeEvent(event)
+
+    def pair_done(self,number,status):
+        if number!=self.pair_id:
+            return
+        self.draw()
+        t=self.t
+        self.message.setText({
+            'ok':t('Synced. Open Wardrobe to see your clothes.','Готово. Откройте гардероб для просмотра вещей.'),
+            'expired':t('Code expired. Try again.','Код истёк. Повторите попытку.'),
+            'account':t('Sign in with the same account.','Войдите в один аккаунт на обоих устройствах.'),
+        }.get(status,t('Sync failed. Try again.','Ошибка синхронизации. Попробуйте снова.')))
+
+    def pair(self):
+        import sync, qrcode, io
+        self.cancel_pair()
+        number=self.pair_id
+        try:
+            link,self.stop_pair=sync.start(lambda status:self.paired.emit(number,status))
+            buf=io.BytesIO()
+            qrcode.make(link).save(buf,format='PNG')
+            pix=QPixmap()
+            pix.loadFromData(buf.getvalue())
+            self.code.setPixmap(pix.scaled(260,260,Qt.KeepAspectRatio,Qt.FastTransformation))
+            self.code.show()
+        except Exception:
+            self.cancel_pair()
+            self.message.setText(self.t('Check Wi-Fi and sign in again.','Проверьте Wi-Fi и войдите повторно.'))
+
     def draw(self):
+        self.cancel_pair()
         t=self.t
         if self.layout_root.count():
             old=self.layout_root.takeAt(0).widget()
@@ -522,6 +564,12 @@ class Window(QWidget):
         label(self.main,t('Connected','Аккаунт подключён') if self.connected else t('Sign in to identify clothing and build looks.','Войдите для распознавания одежды и подбора образов.'),'brand')
         label(self.main,t('Identification sends the selected photo to OpenAI. Styling sends wardrobe descriptions.','Для распознавания в OpenAI отправляется выбранное фото, для подбора — описания вещей.'))
         if self.connected:
+            label(self.main,t('ANDROID  /  SYNC','ANDROID  /  СИНХРОНИЗАЦИЯ'),'meta')
+            label(self.main,t('Use the same Wi-Fi and ChatGPT account. Scan in Settings on Android. Photos and looks merge both ways. Deletions stay local.','Одна сеть Wi-Fi и один аккаунт ChatGPT. Отсканируйте код в настройках Android. Фото и образы объединяются. Удаления остаются локальными.'))
+            self.code=QLabel()
+            self.main.addWidget(self.code)
+            self.code.hide()
+            button(row(self.main),t('Show QR code · 5 min','Показать QR-код · 5 мин'),self.pair,'red')
             button(row(self.main),t('Sign out','Выйти'),lambda:self.run('logout',{},lambda result:self.check_login()))
         else:
             button(row(self.main),t('Sign in with ChatGPT','Войти с ChatGPT'),lambda:self.run('login',{},lambda result:self.message.setText(t('Finish signing in in your browser.','Завершите вход в браузере.'))),'red')
